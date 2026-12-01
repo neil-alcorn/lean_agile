@@ -24,6 +24,7 @@ const {
 
 const app = express();
 const port = process.env.PORT || 4173;
+const host = "127.0.0.1";
 
 app.use(express.json({ limit: "10mb" }));
 app.use(express.static(path.join(__dirname, "public")));
@@ -310,6 +311,6 @@ app.post("/api/review-session/clear", (req, res) => {
   }
 });
 
-app.listen(port, () => {
-  console.log(`Review app listening on http://localhost:${port}`);
+app.listen(port, host, () => {
+  console.log(`Review app listening on http://${host}:${port}`);
 });
