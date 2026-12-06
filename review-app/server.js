@@ -2,9 +2,11 @@ const express = require("express");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 const mammoth = require("mammoth");
+const { createHostedAccess } = require("./lib/hosted-access");
 
 const {
   ROOT,
+  isCatalogChapter,
   listChapters,
   readChapterPair,
   writeChapter,
@@ -26,6 +28,23 @@ const app = express();
 const port = process.env.PORT || 4173;
 const host = "127.0.0.1";
 
+if (![undefined, "local", "hosted"].includes(process.env.SANE_EDITOR_MODE)) {
+  throw new Error("SANE_EDITOR_MODE must be local or hosted.");
+}
+const hosted = process.env.SANE_EDITOR_MODE === "hosted";
+app.get("/api/health", (req, res, next) => {
+  if (hosted && req.hostname !== host) return next();
+  res.json({ ok: true });
+});
+if (hosted) {
+  app.use(createHostedAccess({
+    issuer: process.env.SANE_ACCESS_ISSUER,
+    audience: process.env.SANE_ACCESS_AUDIENCE,
+    origin: process.env.SANE_EDITOR_ORIGIN,
+    author: process.env.SANE_AUTHOR_EMAIL,
+    editors: (process.env.SANE_EDITOR_EMAILS ?? "").split(",").map(email => email.trim()).filter(Boolean),
+  }));
+}
 app.use(express.json({ limit: "10mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 app.use("/book-assets", express.static(path.join(ROOT, "book", "assets")));
@@ -60,15 +79,26 @@ function loadAssetCatalog() {
   return catalog;
 }
 
-app.get("/api/health", (_req, res) => {
-  res.json({ ok: true });
+function requireChapter(readPath) {
+  return (req, res, next) => {
+    if (!isCatalogChapter(readPath(req))) {
+      return res.status(400).json({ error: "Choose a chapter from the book catalog." });
+    }
+    next();
+  };
+}
+const queryChapter = requireChapter(req => req.query.path);
+const bodyChapter = requireChapter(req => req.body?.chapterPath);
+
+app.get("/api/editor-capabilities", (req, res) => {
+  res.json({ canPromote: !hosted || req.editorRole === "author" });
 });
 
 app.get("/api/chapters", (_req, res) => {
   res.json({ chapters: listChapters() });
 });
 
-app.get("/api/chapter", (req, res) => {
+app.get("/api/chapter", queryChapter, (req, res) => {
   try {
     const chapterPath = req.query.path;
     const chapter = readChapterPair(chapterPath);
@@ -116,7 +146,7 @@ app.post("/api/proposal/docx", async (req, res) => {
   }
 });
 
-app.post("/api/compare", (req, res) => {
+app.post("/api/compare", bodyChapter, (req, res) => {
   try {
     const chapterPath = req.body?.chapterPath;
     if (!chapterPath) {
@@ -143,7 +173,7 @@ app.post("/api/compare", (req, res) => {
   }
 });
 
-app.post("/api/apply-edits", (req, res) => {
+app.post("/api/apply-edits", bodyChapter, (req, res) => {
   try {
     const chapterPath = req.body?.chapterPath;
     const blocks = req.body?.blocks || [];
@@ -186,7 +216,7 @@ app.post("/api/apply-edits", (req, res) => {
   }
 });
 
-app.post("/api/promote", (req, res) => {
+app.post("/api/promote", bodyChapter, (req, res) => {
   try {
     const chapterPath = req.body?.chapterPath;
     if (!chapterPath) {
@@ -241,7 +271,7 @@ app.post("/api/promote", (req, res) => {
   }
 });
 
-app.get("/api/history", (req, res) => {
+app.get("/api/history", queryChapter, (req, res) => {
   const chapterPath = req.query.path;
   if (!chapterPath) {
     return res.status(400).json({ error: "path is required." });
@@ -276,7 +306,7 @@ app.get("/api/history", (req, res) => {
   );
 });
 
-app.post("/api/review-session/save", (req, res) => {
+app.post("/api/review-session/save", bodyChapter, (req, res) => {
   try {
     const chapterPath = req.body?.chapterPath;
     const blocks = req.body?.blocks || [];
@@ -298,7 +328,7 @@ app.post("/api/review-session/save", (req, res) => {
   }
 });
 
-app.post("/api/review-session/clear", (req, res) => {
+app.post("/api/review-session/clear", bodyChapter, (req, res) => {
   try {
     const chapterPath = req.body?.chapterPath;
     if (!chapterPath) {
@@ -311,6 +341,6 @@ app.post("/api/review-session/clear", (req, res) => {
   }
 });
 
-app.listen(port, host, () => {
-  console.log(`Review app listening on http://${host}:${port}`);
+const server = app.listen(port, host, () => {
+  console.log(`Review app listening on http://${host}:${server.address().port}`);
 });

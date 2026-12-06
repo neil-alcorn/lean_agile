@@ -143,6 +143,8 @@ function renderChapterList() {
 }
 
 async function loadChapters() {
+  const capabilities = await api("/api/editor-capabilities");
+  els.promoteBtn.hidden = !capabilities.canPromote;
   const result = await api("/api/chapters");
   state.chapters = result.chapters;
   renderChapterList();

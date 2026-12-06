@@ -1,0 +1,23 @@
+{
+  "version": "synthetic-1",
+  "title": "The work between the boxes",
+  "description": "A short reading sample about the invisible work that keeps a process moving.",
+  "sections": [
+    {
+      "id": "the-exception",
+      "title": "The exception",
+      "paragraphs": [
+        "At four on Friday, a team sends an order through a process that works perfectly on paper. One field is blank. The person who knows what belongs there has already left, so someone finds yesterday’s order and makes an educated guess.",
+        "By Monday, the order has moved on. The dashboard records a completed transaction. The guess, the search and the conversation that made it possible never appear."
+      ]
+    },
+    {
+      "id": "make-it-visible",
+      "title": "Make it visible",
+      "paragraphs": [
+        "Ask the team to show you the last job that took a little longer than it should have. Walk through what happened together. The small detours tell you which information arrives late, which decision has no owner, and where a tool asks people to fill in the gaps.",
+        "Pick one recurring detour. Change the process where it begins, then see whether the team still needs the workaround next Friday."
+      ]
+    }
+  ]
+}

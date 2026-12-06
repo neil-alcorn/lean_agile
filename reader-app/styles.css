@@ -1,0 +1,46 @@
+:root {
+  --paper: #f2f0ec;
+  --panel: #ffffff;
+  --ink: #24272b;
+  --sub: #5e6167;
+  --rule: #d9d5cd;
+  --accent: #1e4a72;
+  --accent-soft: #e7edf4;
+  color: var(--ink);
+  background: var(--paper);
+  font: 1rem / 1.5 system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: var(--accent); text-underline-offset: .2em; }
+a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.skip { position: absolute; left: 1rem; top: 1rem; padding: .5rem 1rem; background: var(--panel); transform: translateY(-200%); }
+.skip:focus { transform: none; z-index: 1; }
+.masthead, footer { max-width: 72rem; margin-inline: auto; padding: 1rem; }
+.masthead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--rule); color: var(--sub); }
+.wordmark { color: var(--ink); font: 700 1.5rem / 1 Georgia, serif; }
+.layout { display: grid; max-width: 72rem; margin-inline: auto; gap: 1rem; padding: 1rem; }
+nav, main { min-width: 0; }
+summary, nav a { display: flex; align-items: center; min-height: 2.75rem; }
+summary { display: list-item; align-content: center; cursor: pointer; color: var(--accent); }
+nav ol { padding-inline-start: 1.5rem; }
+main { background: var(--panel); padding: clamp(1rem, 4vw, 4rem); overflow-wrap: anywhere; }
+article, aside { max-width: 65ch; margin-inline: auto; }
+article { font: 1.25rem / 1.65 Georgia, serif; }
+.chapter-header { padding-block-end: 1.5rem; border-bottom: 1px solid var(--rule); }
+h1, h2 { margin-block: 0 1rem; font-weight: 700; text-wrap: balance; line-height: 1.2; }
+h1 { font-size: 2rem; max-width: 20ch; }
+h2 { font-size: 1.5rem; }
+.deck, footer { color: var(--sub); }
+p { margin-block: 0 1rem; }
+p:last-child { margin-block-end: 0; }
+section { margin-block-start: 1.5rem; scroll-margin-block-start: 1rem; }
+section:target h2 { color: var(--accent); }
+aside { border-top: 1px solid var(--rule); margin-block-start: 3rem; padding-block-start: 1.5rem; }
+aside h2 { font-size: 1.25rem; }
+
+@media (min-width: 64rem) {
+  .layout { grid-template-columns: minmax(0, 12rem) minmax(0, 1fr); gap: 2rem; padding-block: 2rem; }
+  section { margin-block-start: 2rem; }
+}

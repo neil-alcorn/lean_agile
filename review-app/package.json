@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/run-tests.js"
+    "test": "node tests/run-tests.js && node --test tests/hosted-access.test.js tests/local-server.test.js"
   },
   "dependencies": {
     "diff": "^9.0.0",

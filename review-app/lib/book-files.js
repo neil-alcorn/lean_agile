@@ -20,6 +20,11 @@ function toPosixPath(value) {
   return value.replaceAll("\\", "/");
 }
 
+function isCatalogChapter(value) {
+  return typeof value === "string" &&
+    getBookConfig().chapters.some(chapter => toPosixPath(chapter.path) === value);
+}
+
 function draftPathForChapterPath(relativePath) {
   const normalized = toPosixPath(relativePath);
   if (!normalized.startsWith(CHAPTER_PREFIX)) {
@@ -132,6 +137,7 @@ function writeDraftChapter(relativePath, content) {
 }
 
 module.exports = {
+  isCatalogChapter,
   ROOT,
   BOOK_DIR,
   CHAPTER_PREFIX,
