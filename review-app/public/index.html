@@ -10,7 +10,7 @@
     <div id="app">
       <header class="page-header">
         <h1>Lean &amp; Agile <span class="thin">Editing Desk</span></h1>
-        <span id="saveIndicator" class="save-indicator"></span>
+        <span id="saveIndicator" class="save-indicator" role="status"></span>
       </header>
 
       <section class="layout">
@@ -43,6 +43,16 @@
                 <button id="clearBtn" class="quiet danger" title="Clear all decisions and notes for this chapter.">Clear decisions</button>
               </div>
             </div>
+
+            <section id="recoveryPanel" class="recovery-panel" aria-label="Review recovery" hidden>
+              <p id="recoveryMessage" role="status"></p>
+              <button id="retrySaveBtn" type="button">Retry save</button>
+              <button id="discardRecoveryBtn" type="button">Discard and open latest</button>
+              <details>
+                <summary>View unsent changes for copying</summary>
+                <textarea id="recoveryText" aria-label="Unsent review changes" readonly rows="5"></textarea>
+              </details>
+            </section>
 
             <div class="manuscript">
               <div class="manuscript-head">

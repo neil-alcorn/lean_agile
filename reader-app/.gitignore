@@ -1,1 +1,5 @@
 /dist/
+/.build/
+/.cloudflare/
+/.dev.vars*
+/node_modules/

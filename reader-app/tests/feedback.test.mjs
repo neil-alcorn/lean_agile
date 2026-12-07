@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { createReader } from '../worker.mjs';
+
+const origin = 'https://reader.example.test';
+const passage = { version: 'synthetic-1', chapter: 'sample', section: 'the-exception' };
+
+function fixture(t) {
+  const database = new DatabaseSync(':memory:');
+  database.exec(readFileSync(new URL('../migrations/0001_feedback.sql', import.meta.url), 'utf8'));
+  t.after(() => database.close());
+  function prepared(sql, values = []) {
+    const stmt = database.prepare(sql);
+    return {
+      bind: (...next) => prepared(sql, next),
+      first: async () => stmt.get(...values) ?? null,
+      all: async () => ({ results: stmt.all(...values) }),
+      run: async () => stmt.columns().length ? ({ results: stmt.all(...values) }) : ({ meta: stmt.run(...values) }),
+    };
+  }
+  const db = {
+    prepare: prepared,
+    async batch(statements) {
+      database.exec('BEGIN');
+      try {
+        const results = await Promise.all(statements.map(stmt => stmt.run()));
+        database.exec('COMMIT');
+        return results;
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  const app = createReader({
+    authorize: async request => request.headers.get('x-test-email'),
+    now: () => Date.parse('2026-12-06T00:00:00Z'),
+  });
+  const env = {
+    DB: db, READER_ORIGIN: origin, READER_AUTHOR_EMAIL: 'owner@example.test',
+    PILOT_CLOSE_AT: '2027-01-01T00:00:00Z', ASSETS: { fetch: async () => new Response('Synthetic chapter') },
+    SUBMISSION_LIMITER: { limit: async () => ({ success: true }) },
+  };
+  const call = (path, { role = 'reader', body, requestOrigin = origin } = {}) => app.fetch(new Request(origin + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { ...(role && { 'x-test-email': `${role}@example.test` }), Origin: requestOrigin, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  }), env);
+  const post = async (visibility, fields = {}) => {
+    const body = { ...passage, visibility, requestId: crypto.randomUUID(), text: 'A useful observation.', ...fields };
+    return call('/api/submissions', { body });
+  };
+  const moderate = (id, action) => call('/api/inbox', { role: 'owner', body: { id, action } });
+  const thread = async () => (await (await call('/api/discussion')).json()).posts;
+  return { call, post, moderate, thread, database, app, env };
+}
+
+test('private feedback stays private and retry does not duplicate it', async t => {
+  const { call, post, thread } = fixture(t);
+  assert.equal((await call('/', { role: '' })).status, 401);
+  assert.equal((await call('/inbox.html')).status, 403);
+  assert.equal((await call('/api/inbox')).status, 403);
+  const requestId = crypto.randomUUID();
+  assert.equal((await post('private', { requestId })).status, 201);
+  assert.equal((await post('private', { requestId })).status, 200);
+  assert.equal((await post('private', { requestId, text: 'Different text' })).status, 409);
+  assert.equal((await post('private', { displayName: 'Private name', reuse: 'attributed' })).status, 201);
+  assert.deepEqual(await thread(), []);
+  const inbox = await (await call('/api/inbox', { role: 'owner' })).json();
+  assert.equal(inbox.items.length, 2);
+  const anonymous = inbox.items.find(item => item.display_name === null);
+  assert.equal(anonymous.section, passage.section);
+  assert.equal(anonymous.email, null);
+  assert.equal(inbox.items.find(item => item.display_name === 'Private name').reuse, 'attributed');
+  assert.ok(!JSON.stringify(inbox).includes('reader@example.test'));
+});
+
+test('nested replies require a visible parent, moderation, and an open thread', async t => {
+  const { post, call, moderate, thread } = fixture(t);
+  assert.equal((await post('discussion')).status, 400);
+  const eligible = { confirmAudience: true, displayName: 'Guest', contact: 'private@example.test' };
+  const { id: root } = await (await post('discussion', eligible)).json();
+  assert.equal((await post('discussion', { ...eligible, parentId: root })).status, 409);
+  assert.deepEqual(await thread(), []);
+  assert.equal((await moderate(root, 'approve')).status, 200);
+  const { id: reply } = await (await post('discussion', { ...eligible, parentId: root })).json();
+  await moderate(reply, 'approve');
+  const { id: nested } = await (await post('discussion', { ...eligible, parentId: reply })).json();
+  await moderate(nested, 'approve');
+  const rows = await thread();
+  assert.equal(rows.find(x => x.id === nested).parent_id, reply);
+  assert.ok(!JSON.stringify(rows).includes('private@example.test'));
+  assert.equal((await call('/api/reports', { body: { id: reply } })).status, 201);
+  assert.equal((await moderate(root, 'close')).status, 200);
+  assert.equal((await post('discussion', { ...eligible, parentId: reply })).status, 409);
+  await moderate(reply, 'hide');
+  assert.deepEqual((await thread()).map(x => x.id), [root]);
+});
+
+test('reuse and public consent stay separate, and contact is removed at the retention cutoff', async t => {
+  const { post, call, moderate, app, env, database } = fixture(t);
+  const { id } = await (await post('discussion', { confirmAudience: true, publicConsent: true,
+    contact: 'person@example.test', quote: 'One field is blank.', reuse: 'verbatim' })).json();
+  assert.equal((await moderate(id, 'save')).status, 200);
+  const inbox = await (await call('/api/inbox', { role: 'owner' })).json();
+  const item = inbox.items.find(row => row.id === id);
+  assert.equal(item.saved, 1);
+  assert.equal(item.public_consent, 1);
+  assert.equal(item.reuse, 'verbatim');
+  assert.equal(item.quote, 'One field is blank.');
+  assert.equal(item.email, 'person@example.test');
+  await app.scheduled({ scheduledTime: Date.parse('2027-04-01T00:00:00Z') }, env);
+  assert.equal(database.prepare('SELECT COUNT(*) AS total FROM contacts').get().total, 0);
+  assert.equal(database.prepare('SELECT COUNT(*) AS total FROM contributions').get().total, 1);
+});

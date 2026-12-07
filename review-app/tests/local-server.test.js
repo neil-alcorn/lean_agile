@@ -5,6 +5,21 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
+const { generateKeyPairSync, randomUUID, sign } = require("node:crypto");
+
+const issuer = "https://sample.cloudflareaccess.com";
+const appOrigin = "https://editor.example.test";
+const audience = "synthetic-editor";
+const author = "author@example.test";
+const editor = "editor@example.test";
+const hostedEnv = {
+  SANE_EDITOR_MODE: "hosted",
+  SANE_ACCESS_ISSUER: issuer,
+  SANE_ACCESS_AUDIENCE: audience,
+  SANE_EDITOR_ORIGIN: appOrigin,
+  SANE_AUTHOR_EMAIL: author,
+  SANE_EDITOR_EMAILS: editor,
+};
 
 async function startEditor(t, configOverrides = {}) {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "sane-local-"));
@@ -19,8 +34,33 @@ async function startEditor(t, configOverrides = {}) {
   fs.mkdirSync(path.join(fixture, "book", "chapters"));
   fs.writeFileSync(path.join(config, "book.json"), JSON.stringify({ chapters: [{ chapter: 1, path: chapterPath }] }));
   fs.writeFileSync(path.join(fixture, chapterPath), "# Synthetic chapter\n\nSample text.\n");
+  const args = [];
+  let stateRoot;
+  let token;
+  if (configOverrides.SANE_EDITOR_MODE === "hosted") {
+    stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sane-hosted-http-"));
+    fs.cpSync(path.join(fixture, "book"), path.join(stateRoot, "book"), { recursive: true });
+    configOverrides = { ...configOverrides, SANE_EDITOR_DATA_DIR: stateRoot };
+    const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const key = { ...publicKey.export({ format: "jwk" }), kid: "fixture" };
+    const preload = path.join(fixture, "fixture-keys.cjs");
+    fs.writeFileSync(preload, `global.fetch = async (url) => {
+      if (url !== ${JSON.stringify(issuer + "/cdn-cgi/access/certs")}) throw new Error("Unexpected fixture request");
+      return Response.json({ keys: [${JSON.stringify(key)}] });
+    };`);
+    args.push("--require", preload);
+    const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
+    token = email => {
+      const head = encode({ alg: "RS256", kid: "fixture" });
+      const body = encode({
+        type: "app", iss: issuer, aud: [audience], exp: Math.floor(Date.now() / 1000) + 300, email,
+      });
+      const contents = `${head}.${body}`;
+      return `${contents}.${sign("RSA-SHA256", Buffer.from(contents), privateKey).toString("base64url")}`;
+    };
+  }
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("SANE_")));
-  const child = spawn(process.execPath, ["server.js"], {
+  const child = spawn(process.execPath, [...args, "server.js"], {
     cwd: app,
     env: { ...env, ...configOverrides, NODE_PATH: path.join(__dirname, "..", "node_modules"), PORT: "0" },
   });
@@ -31,6 +71,7 @@ async function startEditor(t, configOverrides = {}) {
       await exited;
     }
     fs.rmSync(fixture, { recursive: true, force: true });
+    if (stateRoot) fs.rmSync(stateRoot, { recursive: true, force: true });
   });
   const [message] = await Promise.race([
     once(child.stdout, "data"),
@@ -38,7 +79,7 @@ async function startEditor(t, configOverrides = {}) {
   ]);
   const addr = message.toString().match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
   assert.ok(addr, message.toString());
-  return { addr, chapterPath };
+  return { addr, chapterPath, token, stateRoot };
 }
 
 test("standalone server compares and saves without hosted credentials", { timeout: 10000 }, async (t) => {
@@ -60,14 +101,7 @@ test("standalone server compares and saves without hosted credentials", { timeou
 });
 
 test("hosted server guards static files and chapter APIs before loading editor data", { timeout: 10000 }, async (t) => {
-  const { addr, chapterPath } = await startEditor(t, {
-    SANE_EDITOR_MODE: "hosted",
-    SANE_ACCESS_ISSUER: "https://sample.cloudflareaccess.com",
-    SANE_ACCESS_AUDIENCE: "synthetic-editor",
-    SANE_EDITOR_ORIGIN: "https://editor.example.test",
-    SANE_AUTHOR_EMAIL: "author@example.test",
-    SANE_EDITOR_EMAILS: "editor@example.test",
-  });
+  const { addr, chapterPath } = await startEditor(t, hostedEnv);
   for (const route of ["/", "/app.js", "/api/chapters", "/api/editor-capabilities"]) {
     const response = await fetch(addr + route);
     assert.equal(response.status, 401, route);
@@ -80,4 +114,59 @@ test("hosted server guards static files and chapter APIs before loading editor d
   });
   assert.equal(compare.status, 401);
   assert.doesNotMatch(await compare.text(), /Sample text/);
+});
+
+test("hosted edits are revision-checked through HTTP and one of two concurrent saves wins", { timeout: 10000 }, async (t) => {
+  const { addr, chapterPath, token, stateRoot } = await startEditor(t, hostedEnv);
+  const scopeFor = email => fetch(addr + "/api/editor-capabilities", {
+    headers: { "Cf-Access-Jwt-Assertion": token(email) },
+  }).then(response => response.json()).then(result => result.recoveryScope);
+  const [recoveryScope, authorScope] = await Promise.all([scopeFor(editor), scopeFor(author)]);
+  assert.match(recoveryScope, /^[a-f0-9]{64}$/);
+  assert.notEqual(recoveryScope, authorScope);
+  function post(route, body, email = editor) {
+    return fetch(addr + route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: appOrigin, "Cf-Access-Jwt-Assertion": token(email) },
+      body: JSON.stringify({ chapterPath, recoveryScope, ...body }),
+    });
+  }
+  const initial = await (await post("/api/compare", {})).json();
+  assert.match(initial.revision, /^[a-f0-9]{64}$/);
+  const saveRoute = "/api/review-session/save";
+  const makeSave = note => ({ revision: initial.revision, requestId: randomUUID(), blocks: [{ id: "same-0-0", status: "pending", note }] });
+  const first = makeSave("First review");
+  const second = makeSave("Second review");
+  const responses = await Promise.all([post(saveRoute, first), post(saveRoute, second)]);
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
+  const winner = responses[0].status === 200 ? first : second;
+  const saved = await responses.find(response => response.status === 200).json();
+  const retry = await (await post(saveRoute, winner)).json();
+  assert.equal(retry.appliedRevision, saved.revision);
+  assert.equal(retry.replayed, true);
+  assert.equal((await post("/api/promote", { revision: saved.revision, requestId: randomUUID() })).status, 403);
+  assert.equal((await post("/api/review-session/clear", { ...first, requestId: randomUUID() })).status, 409);
+  assert.equal((await post(saveRoute, { ...first, requestId: randomUUID() }, author)).status, 403);
+  assert.equal((await post("/api/apply-edits", { blocks: [] })).status, 428);
+  const refreshed = await (await post("/api/compare", {})).json();
+  assert.deepEqual(refreshed.reviewSession.blocks, winner.blocks);
+  const noWording = await (await post("/api/apply-edits", { ...winner, revision: refreshed.revision, requestId: randomUUID() })).json();
+  assert.equal(noWording.changed, false);
+  assert.match(noWording.draftContent, /Sample text/);
+  const editedBlock = noWording.alignedBlocks.find(block => block.proposedText === "Sample text.");
+  const applied = await (await post("/api/apply-edits", {
+    revision: noWording.revision, requestId: randomUUID(),
+    blocks: [{ id: editedBlock.id, status: "accepted", editedText: "Updated synthetic text.", note: "Keep this note" }],
+  })).json();
+  assert.equal(applied.changed, true);
+  assert.match(applied.draftContent, /Updated synthetic text/);
+  assert.equal(applied.sourceContent, initial.sourceContent);
+  assert.equal(applied.reviewSession.blocks[0].note, "Keep this note");
+  const promoted = await (await post("/api/promote", {
+    recoveryScope: authorScope, revision: applied.revision, requestId: randomUUID(),
+  }, author)).json();
+  assert.equal(promoted.ok, true);
+  assert.equal(promoted.sourceContent, promoted.draftContent);
+  assert.equal(promoted.reviewSession.blocks[0].note, "Keep this note");
+  assert.equal(fs.readFileSync(path.join(stateRoot, chapterPath), "utf8"), initial.sourceContent);
 });

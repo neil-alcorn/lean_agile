@@ -6,6 +6,12 @@ const state = {
   session: { blocks: [] },
   openBlockId: "",
   saveTimer: null,
+  hosted: false,
+  recoveryScope: null,
+  revision: null,
+  recovery: null,
+  sending: false,
+  loading: false,
 };
 
 const els = {
@@ -22,6 +28,11 @@ const els = {
   manuscriptBody: document.getElementById("manuscriptBody"),
   reviewSummary: document.getElementById("reviewSummary"),
   saveIndicator: document.getElementById("saveIndicator"),
+  recoveryPanel: document.getElementById("recoveryPanel"),
+  recoveryMessage: document.getElementById("recoveryMessage"),
+  recoveryText: document.getElementById("recoveryText"),
+  retrySaveBtn: document.getElementById("retrySaveBtn"),
+  discardRecoveryBtn: document.getElementById("discardRecoveryBtn"),
   historyDrawer: document.getElementById("historyDrawer"),
   historyList: document.getElementById("historyList"),
   closeHistoryBtn: document.getElementById("closeHistoryBtn"),
@@ -34,7 +45,7 @@ async function api(url, options = {}) {
   });
   const payload = await response.json();
   if (!response.ok) {
-    throw new Error(payload.error || "Request failed");
+    throw Object.assign(new Error(payload.error || "Request failed"), { code: payload.code });
   }
   return payload;
 }
@@ -87,7 +98,167 @@ function changedBlocks() {
 
 /* ---------------------------------------------------------- autosave ---- */
 
+const saveRoute = "/api/review-session/save";
+const recoveryKey = chapter => `sane-review-recovery:${state.recoveryScope}:${chapter}`;
+
+function draftBlocks() {
+  return structuredClone((state.session.blocks || []).filter(hasAnnotation));
+}
+
+function persistRecovery() {
+  try {
+    const key = recoveryKey(state.selectedChapterPath);
+    if (state.recovery) sessionStorage.setItem(key, JSON.stringify(state.recovery));
+    else sessionStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function showRecovery(message) {
+  els.recoveryPanel.hidden = false;
+  els.recoveryMessage.textContent = message;
+  els.retrySaveBtn.hidden = state.recovery.conflict;
+  els.recoveryText.value = state.recovery.blocks.map(block =>
+    [block.id, block.status, block.note, block.editedText].filter(Boolean).join("\n")
+  ).join("\n\n");
+  els.manuscriptBody.inert = Boolean(state.recovery.conflict || state.recovery.baseRevision !== state.revision);
+}
+
+function restoreRecovery() {
+  els.recoveryPanel.hidden = true;
+  els.manuscriptBody.inert = false;
+  state.recovery = null;
+  try {
+    state.recovery = JSON.parse(sessionStorage.getItem(recoveryKey(state.selectedChapterPath)) || "null");
+  } catch { return; }
+  const recovery = state.recovery;
+  if (!recovery) return;
+  if (recovery.baseRevision === state.revision && !recovery.conflict) {
+    state.session = { ...state.session, blocks: recovery.blocks };
+    renderManuscript();
+  } else if (!recovery.pending) {
+    recovery.conflict = true;
+  }
+  showRecovery(recovery.conflict
+    ? "A newer review exists. Copy your unsent changes before opening the latest version."
+    : "Review changes are available for recovery. Retry to check whether the last save reached the server.");
+}
+
+async function writeHosted(route, fields = {}) {
+  if (state.sending || state.loading || !state.revision || state.recovery?.conflict) return;
+  const recovery = state.recovery ??= { baseRevision: state.revision, blocks: draftBlocks() };
+  if (recovery.pending && recovery.pending.route !== route) {
+    showRecovery("Retry the previous save before starting another action.");
+    return;
+  }
+  const operation = recovery.pending ??= {
+    route,
+    body: {
+      chapterPath: state.selectedChapterPath, revision: state.revision, requestId: crypto.randomUUID(),
+      recoveryScope: state.recoveryScope, ...fields,
+    },
+    blocks: draftBlocks(),
+  };
+  persistRecovery();
+  state.sending = true;
+  els.retrySaveBtn.disabled = true;
+  if (route !== saveRoute) els.manuscriptBody.inert = true;
+  els.saveIndicator.textContent = "Saving…";
+  els.saveIndicator.classList.remove("saved");
+  try {
+    const result = await api(operation.route, {
+      method: "POST", body: JSON.stringify(operation.body), signal: AbortSignal.timeout(10000),
+    });
+    const editedMeanwhile = JSON.stringify(operation.blocks) !== JSON.stringify(recovery.blocks);
+    recovery.pending = null;
+    const laterSave = result.replayed && result.appliedRevision !== result.revision;
+    if (laterSave && editedMeanwhile) {
+      recovery.conflict = true;
+      persistRecovery();
+      showRecovery("The earlier save succeeded. A newer review also exists. Copy your remaining changes before opening the latest version.");
+      els.saveIndicator.textContent = "Earlier save confirmed";
+      return;
+    }
+
+    const restoredDifferentView = recovery.baseRevision !== state.revision || laterSave;
+    state.revision = result.revision;
+    if (route === saveRoute && !restoredDifferentView) {
+      if (!editedMeanwhile) state.session = result.reviewSession;
+    } else if (result.alignedBlocks) {
+      state.openBlockId = "";
+      applyCompareResult(result);
+    } else if (!restoredDifferentView) {
+      state.session = { chapterPath: state.selectedChapterPath, blocks: [] };
+      state.openBlockId = "";
+      renderManuscript();
+    }
+    if (editedMeanwhile) {
+      recovery.baseRevision = state.revision;
+      persistRecovery();
+      clearTimeout(state.saveTimer);
+      state.saveTimer = setTimeout(saveSession, 0);
+    } else {
+      state.recovery = null;
+      persistRecovery();
+    }
+    let reloadFailed = false;
+    if (restoredDifferentView && !result.alignedBlocks) {
+      try {
+        await loadSelectedChapter();
+      } catch {
+        reloadFailed = true;
+      }
+    }
+    els.recoveryPanel.hidden = true;
+    els.saveIndicator.textContent = editedMeanwhile ? "Saving…" : result.replayed ? "Previous save confirmed" : "Saved";
+    els.saveIndicator.classList.toggle("saved", !editedMeanwhile);
+    if (reloadFailed) {
+      els.chapterStatus.textContent = "The save succeeded. Reload the chapter to see the latest review.";
+      state.revision = null;
+      return;
+    }
+    if (route === "/api/promote") els.chapterStatus.textContent = "Book Copy now matches the Edit Copy.";
+    if (route === "/api/apply-edits") els.chapterStatus.textContent = result.changed ? "Your wording is now in the Edit Copy." : "Decisions saved.";
+    if (route === "/api/review-session/clear") els.chapterStatus.textContent = "Decisions cleared.";
+  } catch (error) {
+    state.recovery = recovery;
+    if (error.code === "account_scope_changed") {
+      state.recovery = null;
+      state.revision = null;
+      state.session = { blocks: [] };
+      state.alignedBlocks = [];
+      renderManuscript();
+      els.recoveryPanel.hidden = true;
+      els.saveIndicator.textContent = error.message;
+      return;
+    }
+    if (error.code === "revision_conflict" || error.code === "request_id_conflict") {
+      recovery.pending = null;
+      recovery.conflict = true;
+    } else if (["unapproved_blocks", "invalid_review_blocks"].includes(error.code)) {
+      recovery.pending = null;
+    }
+    const kept = persistRecovery()
+      ? "Your unsent changes are available in this tab."
+      : "Your unsent changes are in this view. Keep this tab open.";
+    showRecovery(`${error.message.replace(/\.*$/, ".")} ${kept}`);
+    els.saveIndicator.textContent = recovery.conflict ? "Review conflict" : "Save not confirmed";
+  } finally {
+    state.sending = false;
+    els.retrySaveBtn.disabled = false;
+    if (!state.recovery?.conflict && (!state.recovery || state.recovery.baseRevision === state.revision)) els.manuscriptBody.inert = false;
+  }
+}
+
 function scheduleSave() {
+  if (state.hosted) {
+    const recovery = state.recovery ??= { baseRevision: state.revision };
+    recovery.blocks = draftBlocks();
+    persistRecovery();
+    if (recovery.conflict || recovery.pending || state.sending) return;
+  }
   els.saveIndicator.textContent = "Saving…";
   els.saveIndicator.classList.remove("saved");
   clearTimeout(state.saveTimer);
@@ -96,6 +267,7 @@ function scheduleSave() {
 
 async function saveSession() {
   if (!state.selectedChapterPath) return;
+  if (state.hosted) return writeHosted(saveRoute, { blocks: draftBlocks() });
   try {
     const result = await api("/api/review-session/save", {
       method: "POST",
@@ -131,10 +303,18 @@ function renderChapterList() {
       <span class="chapter-name">${escapeHtml(shortTitle(chapter))}</span>
     `;
     button.addEventListener("click", async () => {
+      if (state.hosted && (state.sending || state.loading)) return;
+      const previousChapter = state.selectedChapterPath;
       state.selectedChapterPath = chapter.path;
       state.openBlockId = "";
       closeHistory();
-      await loadSelectedChapter();
+      try {
+        await loadSelectedChapter();
+      } catch (error) {
+        state.selectedChapterPath = previousChapter;
+        els.saveIndicator.textContent = `Could not open chapter: ${error.message}`;
+        return;
+      }
       renderChapterList();
       window.scrollTo({ top: 0 });
     });
@@ -144,6 +324,8 @@ function renderChapterList() {
 
 async function loadChapters() {
   const capabilities = await api("/api/editor-capabilities");
+  state.hosted = Boolean(capabilities.hosted);
+  state.recoveryScope = capabilities.recoveryScope ?? null;
   els.promoteBtn.hidden = !capabilities.canPromote;
   const result = await api("/api/chapters");
   state.chapters = result.chapters;
@@ -152,19 +334,30 @@ async function loadChapters() {
 
 async function loadSelectedChapter() {
   if (!state.selectedChapterPath) return;
-  const result = await api("/api/compare", {
-    method: "POST",
-    body: JSON.stringify({ chapterPath: state.selectedChapterPath }),
-  });
-  applyCompareResult(result);
-  const chapter = state.chapters.find((c) => c.path === state.selectedChapterPath);
-  els.chapterTitle.textContent = chapter ? shortTitle(chapter) : "";
-  els.emptyState.hidden = true;
-  els.chapterView.hidden = false;
-  els.saveIndicator.textContent = "";
+  if (state.hosted) {
+    clearTimeout(state.saveTimer);
+    state.loading = true;
+  }
+  try {
+    const result = await api("/api/compare", {
+      method: "POST",
+      body: JSON.stringify({ chapterPath: state.selectedChapterPath }),
+    });
+    if (result.recoveryScope) state.recoveryScope = result.recoveryScope;
+    applyCompareResult(result);
+    const chapter = state.chapters.find((c) => c.path === state.selectedChapterPath);
+    els.chapterTitle.textContent = chapter ? shortTitle(chapter) : "";
+    els.emptyState.hidden = true;
+    els.chapterView.hidden = false;
+    els.saveIndicator.textContent = "";
+    if (state.hosted) restoreRecovery();
+  } finally {
+    state.loading = false;
+  }
 }
 
 function applyCompareResult(result) {
+  state.revision = result.revision ?? null;
   state.alignedBlocks = result.alignedBlocks || [];
   state.assets = result.assets || state.assets || {};
   if (result.reviewSession) {
@@ -403,6 +596,7 @@ function updateToolbar(changed) {
 async function applyEdits() {
   if (!state.selectedChapterPath) return;
   clearTimeout(state.saveTimer);
+  if (state.hosted) return writeHosted("/api/apply-edits", { blocks: draftBlocks() });
   try {
     const result = await api("/api/apply-edits", {
       method: "POST",
@@ -427,6 +621,12 @@ async function promoteChapter() {
     "Promote this chapter?\n\nThe Edit Copy will replace the Book Copy. This is the final step for the chapter."
   );
   if (!ok) return;
+  if (state.hosted) {
+    clearTimeout(state.saveTimer);
+    if (state.recovery && !state.recovery.pending) await saveSession();
+    if (state.recovery) return;
+    return writeHosted("/api/promote");
+  }
   try {
     const result = await api("/api/promote", {
       method: "POST",
@@ -445,6 +645,10 @@ async function clearDecisions() {
   if (!state.selectedChapterPath) return;
   const ok = window.confirm("Clear all decisions and notes for this chapter?");
   if (!ok) return;
+  if (state.hosted) {
+    clearTimeout(state.saveTimer);
+    return writeHosted("/api/review-session/clear");
+  }
   await api("/api/review-session/clear", {
     method: "POST",
     body: JSON.stringify({ chapterPath: state.selectedChapterPath }),
@@ -489,6 +693,7 @@ function closeHistory() {
 /* -------------------------------------------------------------- wiring ---- */
 
 els.reloadChaptersBtn.addEventListener("click", async () => {
+  if (state.hosted && (state.sending || state.loading)) return;
   await loadChapters();
   if (state.selectedChapterPath) {
     await loadSelectedChapter();
@@ -499,6 +704,20 @@ els.promoteBtn.addEventListener("click", promoteChapter);
 els.historyBtn.addEventListener("click", openHistory);
 els.closeHistoryBtn.addEventListener("click", closeHistory);
 els.clearBtn.addEventListener("click", clearDecisions);
+els.retrySaveBtn.addEventListener("click", () => {
+  if (state.recovery?.pending) return writeHosted(state.recovery.pending.route);
+  return saveSession();
+});
+els.discardRecoveryBtn.addEventListener("click", async () => {
+  if (state.sending || !window.confirm("Discard the unsent changes in this tab and reopen the latest saved review?")) return;
+  state.recovery = null;
+  persistRecovery();
+  await loadSelectedChapter();
+});
+window.addEventListener("online", () => {
+  const recovery = state.recovery;
+  if (recovery && !recovery.conflict && (!recovery.pending || recovery.pending.route === saveRoute)) saveSession();
+});
 
 loadChapters().catch((error) => {
   els.emptyState.innerHTML = `<p class="muted">Could not load chapters: ${escapeHtml(

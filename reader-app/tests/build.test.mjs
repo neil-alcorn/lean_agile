@@ -6,7 +6,7 @@ import { buildReader, renderChapter } from "../build.mjs";
 test("build emits only the synthetic reader's allowed artifacts", async () => {
   await buildReader();
   const dist = new URL("../dist/", import.meta.url);
-  assert.deepEqual((await readdir(dist)).sort(), ["index.html", "robots.txt", "styles.css"]);
+  assert.deepEqual((await readdir(dist)).sort(), ["inbox.html", "inbox.js", "index.html", "participation.js", "robots.txt", "styles.css"]);
   const html = await readFile(new URL("index.html", dist), "utf8");
   assert.match(html, /name="robots" content="noindex, nofollow"/);
   assert.match(html, /Synthetic preview/);
@@ -14,7 +14,9 @@ test("build emits only the synthetic reader's allowed artifacts", async () => {
   const anchors = [...html.matchAll(/href="#([a-z-]+)"/g)].map(match => match[1]);
   for (const id of anchors) assert.ok(html.includes(`id="${id}"`));
   assert.ok(html.indexOf("</article>") < html.indexOf('id="participate"'));
-  assert.doesNotMatch(html, /book\/drafts|review-app|<script/i);
+  assert.doesNotMatch(html, /book\/drafts|review-app|<script(?! src="participation.js" defer>)/i);
+  assert.match(html, /method="post" action="\/api\/submissions" data-feedback="private"/);
+  assert.match(html, /id="discussion"/);
 });
 
 test("renderer escapes prose and rejects unsafe or duplicate section IDs", () => {

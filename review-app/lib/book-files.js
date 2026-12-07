@@ -33,11 +33,23 @@ function draftPathForChapterPath(relativePath) {
   return normalized.replace(CHAPTER_PREFIX, DRAFT_PREFIX);
 }
 
-function listChapters() {
+function listChapters(readHostedChapter) {
   const config = getBookConfig();
   return config.chapters.map((chapter) => {
     const absolutePath = path.join(ROOT, chapter.path);
     const draftPath = draftPathForChapterPath(chapter.path);
+    if (readHostedChapter) {
+      const saved = readHostedChapter(toPosixPath(chapter.path));
+      return {
+        ...chapter,
+        path: toPosixPath(chapter.path),
+        draftPath,
+        lastModified: saved.sourceLastModified,
+        sourceLastModified: saved.sourceLastModified,
+        draftLastModified: saved.draftLastModified,
+        hasDraft: saved.draftLastModified !== null,
+      };
+    }
     const draftAbsolutePath = path.join(ROOT, draftPath);
     const stats = fs.statSync(absolutePath);
     const hasDraft = fs.existsSync(draftAbsolutePath);

@@ -84,6 +84,7 @@ function createHostedAccess({ issuer, audience, origin, author, editors, fetchKe
       return res.status(403).json({ error: "Only the author can promote the Book Copy." });
     }
     req.editorRole = role;
+    req.editorEmail = email;
     next();
   };
 }

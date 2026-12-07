@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Feedback inbox | Sane</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script src="inbox.js" defer></script>
+</head>
+<body>
+  <header class="masthead"><span class="wordmark">Sane</span><a href="/">Reader preview</a></header>
+  <main class="inbox">
+    <h1>Feedback inbox</h1>
+    <div class="inbox-toolbar">
+      <label>Show <select id="inbox-filter">
+        <option value="private">Private notes</option><option value="pending">Discussion awaiting review</option>
+        <option value="discussion">All discussion</option><option value="saved">Saved for book review</option>
+      </select></label>
+      <button type="button" id="inbox-reload">Refresh inbox</button>
+    </div>
+    <p id="inbox-status" role="status"></p>
+    <div id="inbox-items"></div>
+    <noscript><p>Turn on JavaScript to review reader feedback.</p></noscript>
+  </main>
+</body>
+</html>

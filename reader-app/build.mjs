@@ -5,19 +5,40 @@ const escape = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const text = value => typeof value === "string" && value.trim().length > 0;
 
+function participationForm(mode, chapter) {
+  const discussion = mode === "discussion";
+  const options = chapter.sections.map(({ id, title }) => `<option value="${id}">${escape(title)}</option>`).join("");
+  return `<form method="post" action="/api/submissions" data-feedback="${mode}" data-version="${escape(chapter.version)}">
+    ${discussion ? '<p data-reply-context hidden></p><button type="button" data-cancel-reply hidden>Cancel reply</button>' : ''}
+    <label>Passage <select name="section" required>${options}</select></label>
+    <label>${discussion ? 'Comment' : 'Private note'} <textarea name="text" required maxlength="3000" rows="5"></textarea></label>
+    <label>Exact quote from the passage (optional) <input name="quote" maxlength="400"></label>
+    <label>${discussion ? 'Display name' : 'Your name, visible only to Neil'} (optional) <input name="displayName" maxlength="80" autocomplete="nickname"></label>
+    <label>Contact email (optional) <input name="contact" type="email" maxlength="254" autocomplete="email" aria-describedby="${mode}-contact"></label>
+    <small id="${mode}-contact">Only Neil can see your contact email. It will be deleted within 90 days after the pilot ends.</small>
+    <label>Permission for possible book use
+      <select name="reuse"><option value="none">Ask me first</option><option value="verbatim">Quote without attribution</option><option value="attributed">Quote with the name I provided</option></select>
+    </label>
+    ${discussion ? '<label class="check"><input type="checkbox" name="confirmAudience" required> I agree that invited readers can see my comment after review.</label><label class="check"><input type="checkbox" name="publicConsent"> If this discussion later goes public, I agree that this comment and my chosen display name may be published.</label>' : '<p>Your note goes privately to Neil.</p>'}
+    <button type="submit">${discussion ? 'Post for review' : 'Send private note'}</button>
+    <p role="status" data-submit-status></p>
+  </form>`;
+}
+
 export function renderChapter(chapter) {
   if (!/^synthetic-[a-z0-9-]+$/.test(chapter.version) ||
       !text(chapter.title) || !text(chapter.description) ||
       !Array.isArray(chapter.sections) || !chapter.sections.length) {
     throw new Error("Reader build requires a synthetic release with chapter metadata.");
   }
-  const ids = new Set(["main", "participate"]);
+  const ids = new Set(["main", "participate", "participate-title", "private-feedback", "discussion", "private-contact", "discussion-contact"]);
   for (const { id, title, paragraphs } of chapter.sections) {
-    if (typeof id !== "string" || !/^[a-z][a-z0-9-]*$/.test(id) || ids.has(id) ||
+    if (typeof id !== "string" || !/^[a-z][a-z0-9-]*$/.test(id) || ids.has(id) || ids.has(`${id}-title`) ||
         !text(title) || !Array.isArray(paragraphs) || !paragraphs.length || !paragraphs.every(text)) {
       throw new Error("Invalid or duplicate synthetic section.");
     }
     ids.add(id);
+    ids.add(`${id}-title`);
   }
   const links = chapter.sections.map(({ id, title }) =>
     `<li><a href="#${id}">${escape(title)}</a></li>`).join("");
@@ -34,6 +55,7 @@ export function renderChapter(chapter) {
   <title>${escape(chapter.title)} | Sane</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
+  <script src="participation.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to chapter</a>
@@ -50,7 +72,19 @@ export function renderChapter(chapter) {
       </article>
       <aside id="participate" aria-labelledby="participate-title">
         <h2 id="participate-title">Continue the conversation</h2>
-        <p>Private notes and moderated reader discussion will be available in the friends’ pilot.</p>
+        <details id="private-feedback"><summary>Write a private note to Neil</summary>
+          ${participationForm("private", chapter)}
+        </details>
+        <details id="discussion"><summary>Chapter discussion</summary>
+          <h3>Discuss ${escape(chapter.title)}</h3>
+          <p class="muted">Approved comments are visible to invited readers.</p>
+          <p data-discussion-status role="status"></p>
+          <button type="button" data-retry-discussion hidden>Try loading discussion again</button>
+          <div data-thread aria-label="Approved discussion"></div>
+          ${participationForm("discussion", chapter)}
+          <p><a href="#main">Return to chapter</a></p>
+        </details>
+        <noscript><p>Turn on JavaScript to send a note or join the discussion.</p></noscript>
       </aside>
     </main>
   </div>
@@ -61,14 +95,15 @@ export function renderChapter(chapter) {
 
 export async function buildReader() {
   const dist = new URL("./dist/", import.meta.url);
-  const allowed = ["index.html", "styles.css", "robots.txt"];
+  const copied = ["styles.css", "participation.js", "inbox.html", "inbox.js"];
+  const allowed = ["index.html", "robots.txt", ...copied];
   await mkdir(dist, { recursive: true });
   for (const entry of await readdir(dist, { withFileTypes: true })) {
     if (!allowed.includes(entry.name) || !entry.isFile()) throw new Error("Unexpected reader build artifact: " + entry.name);
   }
   const chapter = JSON.parse(await readFile(new URL("./sample.json", import.meta.url), "utf8"));
   await writeFile(new URL("index.html", dist), renderChapter(chapter));
-  await copyFile(new URL("./styles.css", import.meta.url), new URL("styles.css", dist));
+  for (const file of copied) await copyFile(new URL(file, import.meta.url), new URL(file, dist));
   await writeFile(new URL("robots.txt", dist), "User-agent: *\nDisallow: /\n");
 }
 
