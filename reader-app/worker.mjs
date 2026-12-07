@@ -99,7 +99,7 @@ async function digest(value) {
 
 export function createReader({ authorize = readerEmail, now = Date.now } = {}) {
   async function route(request, env) {
-    const { pathname, origin } = new URL(request.url);
+    const { pathname, origin, searchParams } = new URL(request.url);
     if (origin !== env.READER_ORIGIN) return respond({ error: 'Reader address unavailable.' }, 404);
     const email = await authorize(request, env);
     if (!email) return respond({ error: 'Sign in with an invitation to read this preview.' }, 401);
@@ -116,7 +116,17 @@ export function createReader({ authorize = readerEmail, now = Date.now } = {}) {
         return respond({ posts: (await feedbackStore(env.DB).publicPosts(chapter.version)).results });
       }
       if (request.method === 'GET' && pathname === '/api/inbox') {
-        return respond({ items: (await feedbackStore(env.DB).inbox(now())).results });
+        const scope = searchParams.get('scope') ?? 'all';
+        const itemId = searchParams.get('id');
+        const cursor = searchParams.get('before');
+        const before = cursor?.split(':').map(Number);
+        if (!['all', 'private', 'discussion', 'pending', 'saved'].includes(scope) ||
+            (itemId !== null && (!id(itemId) || cursor !== null)) ||
+            (cursor !== null && (!/^\d{1,16}:\d{1,16}$/.test(cursor) || !before.every(Number.isSafeInteger)))) {
+          return respond({ error: 'Choose a valid inbox page.' }, 400);
+        }
+        const result = await feedbackStore(env.DB).inbox(now(), { scope, before, id: itemId });
+        return itemId && !result.items.length ? respond({ error: 'Contribution not found.' }, 404) : respond(result);
       }
     }
     if (request.method !== 'POST' || !mutations.has(pathname)) return respond({ error: 'Page not found.' }, 404);

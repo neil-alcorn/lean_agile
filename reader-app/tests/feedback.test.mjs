@@ -115,3 +115,37 @@ test('reuse and public consent stay separate, and contact is removed at the rete
   assert.equal(database.prepare('SELECT COUNT(*) AS total FROM contacts').get().total, 0);
   assert.equal(database.prepare('SELECT COUNT(*) AS total FROM contributions').get().total, 1);
 });
+
+test('saved feedback stays reachable beyond the first inbox page', async t => {
+  const { call, post, moderate, database } = fixture(t);
+  const { id: saved } = await (await post('private', { reuse: 'verbatim', text: 'An older saved note.' })).json();
+  await moderate(saved, 'save');
+  const insert = database.prepare(`INSERT INTO contributions (id, request_id, payload_digest, version, chapter, section,
+    visibility, status, text, reuse, created_at) VALUES (?, ?, 'test', ?, ?, ?, 'private', 'received', 'Fixture', 'none', ?)`);
+  for (let i = 0; i < 261; i++) {
+    insert.run(crypto.randomUUID(), crypto.randomUUID(), passage.version, passage.chapter, passage.section, Date.parse('2026-12-06T00:00:00Z') + i);
+  }
+  const owner = { role: 'owner' };
+  const response = await call('/api/inbox?scope=saved', owner);
+  assert.equal(response.status, 200);
+  const { items, nextCursor } = await response.json();
+  assert.deepEqual(items.map(item => [item.id, item.reuse]), [[saved, 'verbatim']]);
+  assert.equal(nextCursor, null);
+
+  let cursor = null;
+  const seen = new Set();
+  do {
+    const page = await (await call(`/api/inbox?scope=private${cursor ? `&before=${cursor}` : ''}`, owner)).json();
+    assert.ok(page.items.length <= 100);
+    for (const item of page.items) {
+      assert.ok(!seen.has(item.id));
+      seen.add(item.id);
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+  assert.equal(seen.size, 262);
+  const direct = await (await call(`/api/inbox?id=${saved}`, owner)).json();
+  assert.equal(direct.items[0].id, saved);
+  assert.equal((await call(`/api/inbox?id=${saved}`)).status, 403);
+  assert.equal((await call('/api/inbox?before=invalid', owner)).status, 400);
+});

@@ -9,9 +9,11 @@ This private repository contains the Markdown manuscript, editorial assets, and 
 - `review-app/server.js` serves the editor and its HTTP API.
 - `review-app/lib/book-files.js` resolves the catalog and reads or writes chapter pairs.
 - `review-app/lib/review-sessions.js` persists chapter annotations.
+- `review-app/lib/hosted-state.js` commits hosted chapter snapshots and validates write revisions.
 - `review-app/lib/review-logic.js` aligns copies and applies review decisions.
 - `review-app/public/app.js` handles the editor interface.
 - `book/config/book.json` lists canonical chapter entries.
+- `reader-app/worker.mjs` gates the pilot assets and participation API, with a separate D1 feedback store.
 
 ## Data Flow Summary
 
@@ -19,7 +21,7 @@ The editor compares Book Copy and Edit Copy and overlays saved annotations. Revi
 
 ## Authentication and Authorization
 
-The standalone editor trusts the local operator and listens on IPv4 loopback. The hosted mode checks Cloudflare Access assertions and an explicit allowlist before serving the interface. The verified author identity alone can promote a Book Copy. The synthetic reader build has no credentials, hosted configuration, or manuscript input. Hosted write recovery and private reader access are subsequent waves.
+The standalone editor trusts the local operator and listens on IPv4 loopback. The hosted mode checks Cloudflare Access assertions and an explicit allowlist before serving the interface. The verified author identity alone can promote a Book Copy. The pilot Worker verifies Cloudflare Access assertions and restricts the feedback inbox to the configured author. The build uses synthetic chapter content, with deployment settings supplied separately.
 
 ## Significant Changes (Last 90 Days)
 
@@ -27,7 +29,7 @@ The Express listener was limited to loopback and its dependencies were refreshed
 
 ## Technical Debt Relevant to Routing
 
-The local filesystem remains the editorial format. Hosted authentication, stale-write handling, and recoverable writes must be verified before cutover.
+The local filesystem remains the editorial format. Hosted authentication and write recovery have passed synthetic checks. Live Access, service isolation, and a current manuscript backup still need verification before cutover.
 
 ## Performance Characteristics
 

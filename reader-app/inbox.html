@@ -14,6 +14,7 @@
   <main class="inbox">
     <h1>Feedback inbox</h1>
     <div class="inbox-toolbar">
+      <a href="inbox.html" id="inbox-back" hidden>Back to inbox</a>
       <label>Show <select id="inbox-filter">
         <option value="private">Private notes</option><option value="pending">Discussion awaiting review</option>
         <option value="discussion">All discussion</option><option value="saved">Saved for book review</option>
@@ -22,6 +23,7 @@
     </div>
     <p id="inbox-status" role="status"></p>
     <div id="inbox-items"></div>
+    <button type="button" id="inbox-older" hidden>Load older feedback</button>
     <noscript><p>Turn on JavaScript to review reader feedback.</p></noscript>
   </main>
 </body>

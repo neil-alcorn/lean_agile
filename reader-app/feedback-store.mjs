@@ -8,6 +8,15 @@ const visible = `WITH RECURSIVE visible AS (
     WHERE child.visibility = 'discussion' AND child.status = 'approved'
 )`;
 
+const inboxFilters = new Map([
+  ['all', '1'],
+  ['private', "messages.visibility = 'private'"],
+  ['discussion', "messages.visibility = 'discussion'"],
+  ['pending', "messages.status = 'pending'"],
+  ['saved', 'messages.saved = 1'],
+]);
+const inboxPageSize = 100;
+
 export function feedbackStore(db) {
   const query = (sql, ...values) => db.prepare(sql).bind(...values);
   const publicPosts = version => query(`${visible}
@@ -44,13 +53,24 @@ export function feedbackStore(db) {
     return result.meta.changes > 0;
   }
 
-  const inbox = now => query(`SELECT messages.id, messages.version, messages.chapter, messages.section,
+  async function inbox(now, { scope, before, id }) {
+    const filter = id ? 'messages.id = ?' : inboxFilters.get(scope);
+    const boundary = before ? 'AND (messages.created_at, messages.rowid) < (?, ?)' : '';
+    const { results } = await query(`SELECT messages.rowid AS cursor_row, messages.id, messages.version, messages.chapter, messages.section,
       messages.visibility, messages.status, messages.parent_id, messages.root_id, messages.text,
       messages.quote, messages.display_name, messages.public_consent, messages.reuse, messages.closed,
       messages.saved, messages.created_at, c.email,
       (SELECT COUNT(*) FROM reports r WHERE r.contribution_id = messages.id) AS reports
     FROM contributions messages LEFT JOIN contacts c ON c.contribution_id = messages.id AND c.expires_at > ?
-    ORDER BY messages.created_at DESC, messages.rowid DESC LIMIT 250`, now).all();
+    WHERE ${filter} ${boundary}
+    ORDER BY messages.created_at DESC, messages.rowid DESC LIMIT ?`,
+    now, ...(id ? [id] : []), ...(before ?? []), id ? 1 : inboxPageSize + 1).all();
+    const last = results[inboxPageSize - 1];
+    return {
+      items: results.slice(0, inboxPageSize).map(({ cursor_row, ...item }) => item),
+      nextCursor: results.length > inboxPageSize ? `${last.created_at}:${last.cursor_row}` : null,
+    };
+  }
 
   async function moderate(id, action) {
     const updates = {

@@ -1,7 +1,15 @@
 const list = document.querySelector('#inbox-items');
 const filter = document.querySelector('#inbox-filter');
 const status = document.querySelector('#inbox-status');
+const older = document.querySelector('#inbox-older');
 let items = [];
+let nextCursor = null;
+let loadVersion = 0;
+const linkedId = new URLSearchParams(location.search).get('id');
+if (linkedId) {
+  document.querySelector('#inbox-back').hidden = false;
+  filter.closest('label').hidden = true;
+}
 
 const element = (tag, text) => {
   const node = document.createElement(tag);
@@ -10,20 +18,27 @@ const element = (tag, text) => {
 };
 
 async function doAction(button, item, action) {
+  const version = loadVersion;
   button.disabled = true;
   try {
     const response = await fetch('/api/inbox', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id, action }),
     });
     if (!response.ok) throw new Error('Action failed');
-    if (!await refresh()) {
+    const updated = await fetch(`/api/inbox?id=${encodeURIComponent(item.id)}`).catch(() => null);
+    const latest = updated?.ok ? await updated.json().catch(() => null) : null;
+    if (version !== loadVersion) return;
+    if (!latest?.items?.[0]) {
       status.textContent = 'Change saved. Refresh the inbox to see it.';
       return;
     }
+    items = items.map(current => current.id === item.id ? latest.items[0] : current);
+    render();
     status.textContent = 'Change saved.';
     status.setAttribute('tabindex', '-1');
     status.focus();
   } catch {
+    if (version !== loadVersion) return;
     status.textContent = 'The change could not be confirmed. Refresh the inbox and try again.';
     button.disabled = false;
   }
@@ -32,7 +47,7 @@ async function doAction(button, item, action) {
 function render() {
   const selection = filter.value;
   list.replaceChildren();
-  const matching = items.filter(item => {
+  const matching = linkedId ? items : items.filter(item => {
     if (selection === 'saved') return item.saved;
     if (selection === 'pending') return item.status === 'pending';
     return item.visibility === selection;
@@ -50,8 +65,7 @@ function render() {
     if (item.quote) card.append(element('blockquote', item.quote));
     if (item.parent_id) {
       const parent = element('a', 'Review parent comment');
-      parent.href = `#item-${item.parent_id}`;
-      parent.addEventListener('click', () => { filter.value = 'discussion'; render(); });
+      parent.href = `?id=${encodeURIComponent(item.parent_id)}#item-${item.parent_id}`;
       card.append(parent);
     }
     if (item.email) card.append(element('p', `Private contact: ${item.email}`));
@@ -78,21 +92,42 @@ function render() {
   }
 }
 
-async function refresh() {
+async function refresh({ append = false } = {}) {
+  const version = ++loadVersion;
+  const params = new URLSearchParams(linkedId ? { id: linkedId } : { scope: filter.value });
+  if (append) params.set('before', nextCursor);
+  else {
+    nextCursor = null;
+    older.hidden = true;
+    list.replaceChildren();
+  }
+  older.disabled = true;
   status.textContent = 'Loading feedback…';
   try {
-    const response = await fetch('/api/inbox');
+    const response = await fetch(`/api/inbox?${params}`);
     if (!response.ok) throw new Error();
-    ({ items } = await response.json());
+    const page = await response.json();
+    if (version !== loadVersion) return;
+    items = append ? items.concat(page.items) : page.items;
+    nextCursor = page.nextCursor;
     render();
-    status.textContent = '';
+    status.textContent = append ? `Loaded ${page.items.length} older contributions.` : linkedId ? 'Showing the linked contribution.' : '';
+    if (append) {
+      const first = document.getElementById(`item-${page.items[0]?.id}`);
+      first?.setAttribute('tabindex', '-1');
+      first?.focus();
+    }
   } catch {
-    status.textContent = 'The inbox couldn’t load. Try again; nothing changed.';
-    return false;
+    if (version === loadVersion) status.textContent = 'The inbox couldn’t load. Try again.';
+  } finally {
+    if (version === loadVersion) {
+      older.hidden = !nextCursor;
+      older.disabled = false;
+    }
   }
-  return true;
 }
 
-filter.addEventListener('change', render);
-document.querySelector('#inbox-reload').addEventListener('click', refresh);
+filter.addEventListener('change', () => void refresh());
+document.querySelector('#inbox-reload').addEventListener('click', () => void refresh());
+older.addEventListener('click', () => void refresh({ append: true }));
 void refresh();
