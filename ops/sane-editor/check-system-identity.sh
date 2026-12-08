@@ -34,7 +34,13 @@ cleanup() {
 }
 trap cleanup EXIT
 [[ ! -e "$unit_file" && ! -e "$unit_file.d" && ! -e "/var/lib/private/$state" && ! -L "/var/lib/$state" ]]
-! getent passwd "$state"
+lookup_status=0
+getent passwd "$state" >/dev/null || lookup_status=$?
+# getent returns 2 when the requested account does not exist.
+if (( lookup_status != 2 )); then
+  echo "Cannot confirm that the synthetic identity $state is unused (getent status $lookup_status)." >&2
+  exit 1
+fi
 
 chmod 0755 "$root"
 install -d -m 0755 "$root/app"
