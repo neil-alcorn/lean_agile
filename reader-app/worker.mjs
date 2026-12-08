@@ -1,13 +1,14 @@
 import chapter from './sample.json' with { type: 'json' };
 import { readerEmail } from './access.mjs';
 import { feedbackStore } from './feedback-store.mjs';
+import { issueBodyLimit, validateIssue } from '../review-app/lib/product-issue.mjs';
 
 const chapterId = 'sample';
 // Allow a day for the cleanup job and up to 30 days of D1 Time Travel within the 90-day policy.
 const retention = 59 * 24 * 60 * 60 * 1000;
 const maxBody = 16_384;
-const assets = new Set(['/', '/index.html', '/styles.css', '/participation.js', '/inbox.html', '/inbox.js', '/robots.txt']);
-const mutations = new Set(['/api/submissions', '/api/reports', '/api/inbox']);
+const assets = new Set(['/', '/index.html', '/styles.css', '/participation.js', '/inbox.html', '/inbox.js', '/robots.txt', '/product-support.js', '/product-support.css']);
+const mutations = new Set(['/api/submissions', '/api/reports', '/api/inbox', '/api/product-issues']);
 const id = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
 
 class RequestError extends Error {
@@ -31,7 +32,7 @@ function protect(response) {
   return new Response(response.body, { headers, status: response.status, statusText: response.statusText });
 }
 
-async function readJson(request) {
+async function readJson(request, limit = maxBody) {
   if (!/^application\/json\b/i.test(request.headers.get('content-type') ?? '') || !request.body) {
     throw new RequestError(415, 'Send this request as JSON.');
   }
@@ -44,7 +45,7 @@ async function readJson(request) {
       const { done, value } = await stream.read();
       if (done) break;
       size += value.byteLength;
-      if (size > maxBody) throw new RequestError(413, 'This message is too long.');
+      if (size > limit) throw new RequestError(413, 'This message is too long.');
       input += decoder.decode(value, { stream: true });
     }
     const result = JSON.parse(input + decoder.decode());
@@ -54,7 +55,7 @@ async function readJson(request) {
     if (error instanceof RequestError) throw error;
     throw new RequestError(400, 'This message could not be read.');
   } finally {
-    if (size > maxBody) await stream.cancel().catch(() => {});
+    if (size > limit) await stream.cancel().catch(() => {});
     stream.releaseLock();
   }
 }
@@ -97,6 +98,28 @@ async function digest(value) {
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+async function productVersion(request, env) {
+  const response = await env.ASSETS.fetch(new Request(new URL('/product-meta.json', request.url)));
+  const metadata = await response.json();
+  if (!response.ok || !/^reader-[a-f0-9]{12}$/.test(metadata.version)) throw new Error('Reader build metadata missing');
+  return metadata.version;
+}
+
+async function readProductIssues(pathname, env) {
+  if (pathname === '/api/product-issues') {
+    const { results } = await env.DB.prepare(`SELECT id, route, description, version, role,
+      created_at AS createdAt, screenshot IS NOT NULL AS hasScreenshot
+      FROM product_issues ORDER BY created_at DESC, id DESC LIMIT 25`).all();
+    return respond({ items: results });
+  }
+  const screenshotId = pathname.match(/^\/api\/product-issues\/([^/]+)\/screenshot$/)?.[1];
+  if (!id(screenshotId)) return respond({ error: 'Report not found.' }, 404);
+  const result = await env.DB.prepare('SELECT screenshot FROM product_issues WHERE id = ?').bind(screenshotId).first();
+  if (!result?.screenshot) return respond({ error: 'Screenshot not found.' }, 404);
+  const bytes = Uint8Array.from(atob(result.screenshot), char => char.charCodeAt(0));
+  return new Response(bytes, { headers: { 'Content-Type': 'image/png' } });
+}
+
 export function createReader({ authorize = readerEmail, now = Date.now } = {}) {
   async function route(request, env) {
     const { pathname, origin, searchParams } = new URL(request.url);
@@ -111,6 +134,12 @@ export function createReader({ authorize = readerEmail, now = Date.now } = {}) {
       if (assets.has(pathname)) {
         const asset = pathname === '/' ? new Request(new URL('/index.html', request.url), request) : request;
         return env.ASSETS.fetch(asset);
+      }
+      if (request.method === 'GET' && pathname === '/api/product-info') {
+        return respond({ version: await productVersion(request, env), help: 'static', canReviewIssues: isAuthor });
+      }
+      if (request.method === 'GET' && /^\/api\/product-issues(?:\/|$)/.test(pathname)) {
+        return isAuthor ? readProductIssues(pathname, env) : respond({ error: 'Only the author can read reports.' }, 403);
       }
       if (request.method === 'GET' && pathname === '/api/discussion') {
         return respond({ posts: (await feedbackStore(env.DB).publicPosts(chapter.version)).results });
@@ -132,7 +161,7 @@ export function createReader({ authorize = readerEmail, now = Date.now } = {}) {
     if (request.method !== 'POST' || !mutations.has(pathname)) return respond({ error: 'Page not found.' }, 404);
     if (request.headers.get('origin') !== origin) return respond({ error: 'Open the reader and try again.' }, 403);
     const store = feedbackStore(env.DB);
-    const body = await readJson(request);
+    const body = await readJson(request, pathname === '/api/product-issues' ? issueBodyLimit : maxBody);
     if (pathname === '/api/inbox') {
       if (!id(body.id) || !['approve', 'hide', 'close', 'save'].includes(body.action)) {
         return respond({ error: 'Choose a valid inbox action.' }, 400);
@@ -141,6 +170,21 @@ export function createReader({ authorize = readerEmail, now = Date.now } = {}) {
     }
     const { success } = await env.SUBMISSION_LIMITER.limit({ key: await digest(email) });
     if (!success) return respond({ error: 'Too many submissions. Wait a minute and try again.' }, 429);
+    if (pathname === '/api/product-issues') {
+      const role = isAuthor ? 'author' : 'reader';
+      const issue = validateIssue(body, isAuthor ? ['reader', 'inbox'] : ['reader']);
+      if (!issue) return respond({ error: 'Check the description or the selected screenshot.' }, 400);
+      const fingerprint = await digest(JSON.stringify([issue, email]));
+      const version = await productVersion(request, env);
+      const [insert, lookup] = await env.DB.batch([
+        env.DB.prepare(`INSERT INTO product_issues (id, fingerprint, route, description, version, role, screenshot, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
+          .bind(issue.id, fingerprint, issue.route, issue.description, version, role, issue.screenshot, now()),
+        env.DB.prepare('SELECT fingerprint FROM product_issues WHERE id = ?').bind(issue.id),
+      ]);
+      if (lookup.results[0]?.fingerprint !== fingerprint) return respond({ error: 'Start a new report for changed content.' }, 409);
+      return respond({ id: issue.id }, insert.meta.changes ? 201 : 200);
+    }
     if (pathname === '/api/reports') {
       if (!id(body.id)) return respond({ error: 'Choose a visible comment to report.' }, 400);
       return await store.report(chapter.version, body.id, now()) ? respond({ ok: true }, 201) : respond({ error: 'Comment not found.' }, 404);

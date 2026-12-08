@@ -1,0 +1,37 @@
+[Unit]
+Description=Sane Editing Desk (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=sane-editor-%i
+StateDirectory=sane-editor-%i
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/srv/sane-editor/%i/review-app
+EnvironmentFile=/etc/sane-editor/%i.env
+Environment=SANE_EDITOR_MODE=hosted
+Environment=SANE_EDITOR_DATA_DIR=%S/sane-editor-%i
+Environment=PORT=4173
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

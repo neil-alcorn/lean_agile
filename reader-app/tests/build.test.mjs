@@ -6,7 +6,8 @@ import { buildReader, renderChapter } from "../build.mjs";
 test("build emits only the synthetic reader's allowed artifacts", async () => {
   await buildReader();
   const dist = new URL("../dist/", import.meta.url);
-  assert.deepEqual((await readdir(dist)).sort(), ["inbox.html", "inbox.js", "index.html", "participation.js", "robots.txt", "styles.css"]);
+  assert.deepEqual((await readdir(dist)).sort(), ["inbox.html", "inbox.js", "index.html", "participation.js",
+    "product-meta.json", "product-support.css", "product-support.js", "robots.txt", "styles.css"]);
   const html = await readFile(new URL("index.html", dist), "utf8");
   assert.match(html, /name="robots" content="noindex, nofollow"/);
   assert.match(html, /Synthetic preview/);
@@ -14,7 +15,8 @@ test("build emits only the synthetic reader's allowed artifacts", async () => {
   const anchors = [...html.matchAll(/href="#([a-z-]+)"/g)].map(match => match[1]);
   for (const id of anchors) assert.ok(html.includes(`id="${id}"`));
   assert.ok(html.indexOf("</article>") < html.indexOf('id="participate"'));
-  assert.doesNotMatch(html, /book\/drafts|review-app|<script(?! src="participation.js" defer>)/i);
+  assert.doesNotMatch(html, /book\/drafts|review-app|<script(?! src="(?:participation|product-support).js" defer>)/i);
+  assert.match(JSON.parse(await readFile(new URL("product-meta.json", dist), "utf8")).version, /^reader-[a-f0-9]{12}$/);
   assert.match(html, /method="post" action="\/api\/submissions" data-feedback="private"/);
   assert.match(html, /id="discussion"/);
 });

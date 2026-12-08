@@ -116,6 +116,27 @@ test("hosted server guards static files and chapter APIs before loading editor d
   assert.doesNotMatch(await compare.text(), /Sample text/);
 });
 
+test("hosted product issues are not editorial notes and only the author can read them", { timeout: 10000 }, async (t) => {
+  const { addr, token, stateRoot } = await startEditor(t, hostedEnv);
+  const call = (route, email, body, origin = appOrigin) => fetch(addr + route, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json", Origin: origin, ...(email && { "Cf-Access-Jwt-Assertion": token(email) }) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const body = { id: randomUUID(), route: "editor", description: "Synthetic editor issue", email: editor, version: "not a build" };
+  assert.equal((await call("/api/product-issues", null, body)).status, 401);
+  assert.equal((await call("/api/product-issues", editor, body, "https://other.example.test")).status, 403);
+  assert.equal((await call("/api/product-issues", editor, body)).status, 201);
+  assert.equal((await call("/api/product-issues", editor, body)).status, 200);
+  assert.equal((await call("/api/product-issues", editor)).status, 403);
+  const { items } = await (await call("/api/product-issues", author)).json();
+  assert.equal(items.length, 1);
+  assert.match(items[0].version, /^editor-[a-f0-9]{12}$/);
+  assert.equal(items[0].role, "editor");
+  assert.doesNotMatch(JSON.stringify(items), /example\.test|not a build/);
+  assert.deepEqual(fs.readdirSync(path.join(stateRoot, "product-issues")), [body.id + ".json"]);
+});
+
 test("hosted edits are revision-checked through HTTP and one of two concurrent saves wins", { timeout: 10000 }, async (t) => {
   const { addr, chapterPath, token, stateRoot } = await startEditor(t, hostedEnv);
   const scopeFor = email => fetch(addr + "/api/editor-capabilities", {

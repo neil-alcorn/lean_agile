@@ -10,6 +10,7 @@ const passage = { version: 'synthetic-1', chapter: 'sample', section: 'the-excep
 function fixture(t) {
   const database = new DatabaseSync(':memory:');
   database.exec(readFileSync(new URL('../migrations/0001_feedback.sql', import.meta.url), 'utf8'));
+  database.exec(readFileSync(new URL('../migrations/0002_product_issues.sql', import.meta.url), 'utf8'));
   t.after(() => database.close());
   function prepared(sql, values = []) {
     const stmt = database.prepare(sql);
@@ -40,7 +41,8 @@ function fixture(t) {
   });
   const env = {
     DB: db, READER_ORIGIN: origin, READER_AUTHOR_EMAIL: 'owner@example.test',
-    PILOT_CLOSE_AT: '2027-01-01T00:00:00Z', ASSETS: { fetch: async () => new Response('Synthetic chapter') },
+    PILOT_CLOSE_AT: '2027-01-01T00:00:00Z', ASSETS: { fetch: async request =>
+      new URL(request.url).pathname === '/product-meta.json' ? Response.json({ version: 'reader-a123b456c789' }) : new Response('Synthetic chapter') },
     SUBMISSION_LIMITER: { limit: async () => ({ success: true }) },
   };
   const call = (path, { role = 'reader', body, requestOrigin = origin } = {}) => app.fetch(new Request(origin + path, {
@@ -56,6 +58,33 @@ function fixture(t) {
   const thread = async () => (await (await call('/api/discussion')).json()).posts;
   return { call, post, moderate, thread, database, app, env };
 }
+
+test('product reports stay separate, private and safe to retry', async t => {
+  const { call, thread } = fixture(t);
+  const screenshot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XGR8AAAAASUVORK5CYII=';
+  const body = { id: crypto.randomUUID(), route: 'reader', description: 'A synthetic UI issue',
+    email: 'do-not-store@example.test', version: 'fake version' };
+  assert.equal((await call('/api/product-issues', { body, role: '' })).status, 401);
+  assert.equal((await call('/api/product-issues', { body, requestOrigin: 'https://other.example.test' })).status, 403);
+  assert.equal((await call('/api/product-issues', { body: { ...body, screenshot } })).status, 400);
+  assert.equal((await call('/api/product-issues', { body: { ...body, route: 'inbox' } })).status, 400);
+  const withScreenshot = { ...body, screenshot, shareScreenshot: true };
+  assert.equal((await call('/api/product-issues', { body: withScreenshot })).status, 201);
+  assert.equal((await call('/api/product-issues', { body: withScreenshot })).status, 200);
+  assert.equal((await call('/api/product-issues', { body })).status, 409);
+  assert.equal((await call('/api/product-issues')).status, 403);
+  const attachment = `/api/product-issues/${body.id}/screenshot`;
+  assert.equal((await call(attachment)).status, 403);
+  assert.equal((await call(attachment, { role: 'owner' })).headers.get('content-type'), 'image/png');
+  const { items } = await (await call('/api/product-issues', { role: 'owner' })).json();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].version, 'reader-a123b456c789');
+  assert.equal(items[0].role, 'reader');
+  assert.equal(items[0].hasScreenshot, 1);
+  assert.doesNotMatch(JSON.stringify(items), /example\.test|fake version|iVBOR/);
+  assert.deepEqual(await thread(), []);
+  assert.deepEqual((await (await call('/api/inbox', { role: 'owner' })).json()).items, []);
+});
 
 test('private feedback stays private and retry does not duplicate it', async t => {
   const { call, post, thread } = fixture(t);

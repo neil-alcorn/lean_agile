@@ -2,11 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Lean &amp; Agile — Editing Desk</title>
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/product-support.css" />
   </head>
   <body>
+    <a class="skip-to-editor" href="#editingMain">Skip to editing</a>
     <div id="app">
       <header class="page-header">
         <h1>Lean &amp; Agile <span class="thin">Editing Desk</span></h1>
@@ -14,15 +16,15 @@
       </header>
 
       <section class="layout">
-        <aside class="library-panel">
+        <aside class="library-panel" aria-labelledby="chapterLibraryHeading">
           <div class="sidebar-head">
-            <h2>Chapters</h2>
+            <h2 id="chapterLibraryHeading">Chapters</h2>
             <button id="reloadChaptersBtn" class="icon-btn" title="Reload chapters from disk">&#8635;</button>
           </div>
           <div id="chapterList" class="chapter-list"></div>
         </aside>
 
-        <main class="main-column">
+        <main id="editingMain" class="main-column" tabindex="-1">
           <div id="emptyState" class="empty-state">
             <p>Select a chapter to start editing.</p>
             <p class="muted">The chapter reads side by side: <strong>Book Copy</strong> on the left, <strong>Edit Copy</strong> on the right. Changed paragraphs are tinted &mdash; click one to edit its wording, <strong>Accept</strong> it, or <strong>Flag</strong> it with a note (including &ldquo;delete this&rdquo; requests). Everything saves as you go.</p>
@@ -65,6 +67,16 @@
         </main>
       </section>
 
+      <footer>
+        <details class="product-support" data-product-support="editor">
+          <summary>Editing help and issue reporting</summary>
+          <p>Choose a chapter, then open a paragraph or change to edit the wording, add a note, accept or flag it. Use Apply edits to write accepted wording to the Edit Copy.</p>
+          <p>If a save is interrupted, use Review recovery to retry or copy your unsent work. History shows saved versions. Hosted editors cannot promote the Book Copy.</p>
+          <p>Static help is available here. The live help assistant is not connected.</p>
+        </details>
+        <p data-product-version>Build information requires JavaScript.</p>
+      </footer>
+
       <aside id="historyDrawer" class="history-drawer" hidden>
         <div class="drawer-head">
           <h3>Chapter history</h3>
@@ -75,5 +87,6 @@
       </aside>
     </div>
     <script src="/app.js" defer></script>
+    <script src="/product-support.js" defer></script>
   </body>
 </html>

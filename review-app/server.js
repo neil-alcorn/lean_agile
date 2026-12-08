@@ -4,6 +4,7 @@ const { execFile } = require("node:child_process");
 const mammoth = require("mammoth");
 const { createHostedAccess } = require("./lib/hosted-access");
 const { createHostedState, hash, stateError } = require("./lib/hosted-state");
+const { registerEditorSupport } = require("./lib/editor-support");
 
 const {
   ROOT,
@@ -49,6 +50,9 @@ if (hosted) {
     editors: (process.env.SANE_EDITOR_EMAILS ?? "").split(",").map(email => email.trim()).filter(Boolean),
   }));
 }
+registerEditorSupport(app, express, {
+  hosted, dataDir: hosted ? process.env.SANE_EDITOR_DATA_DIR : undefined,
+});
 app.use(express.json({ limit: "10mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 app.use("/book-assets", express.static(path.join(ROOT, "book", "assets")));

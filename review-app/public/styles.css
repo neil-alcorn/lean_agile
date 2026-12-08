@@ -133,7 +133,8 @@ body {
   background: var(--accent-soft);
 }
 
-.chapter-item.active {
+.chapter-item.active,
+.chapter-item.active:hover {
   background: var(--accent);
   color: #fff;
 }
@@ -312,6 +313,10 @@ button.quiet.danger:hover:not(:disabled) {
   overflow-wrap: break-word;
   min-width: 0;
 }
+.mobile-copy-label { display: none; }
+.skip-to-editor { position: absolute; inset-inline-start: 1rem; inset-block-start: .5rem; transform: translateY(-160%); padding: .5rem; background: var(--panel); }
+.skip-to-editor:focus { transform: none; z-index: 30; }
+.ms-pair:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 
 .ms-pair:not(.single) .ms-cell + .ms-cell {
   border-left: 1px solid var(--rule);
@@ -655,9 +660,23 @@ textarea:focus-visible {
 }
 
 @media (max-width: 1000px) {
-  .layout {
-    grid-template-columns: 1fr;
+  body {
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(24px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   }
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :where(button, .ms-pair, summary) { min-height: 44px; }
+  .icon-btn { min-width: 44px; }
+  textarea, .note-field textarea { font-size: 1rem; }
+  .chapter-list { max-height: min(35dvh, 20rem); overflow: auto; gap: 8px; }
+  .manuscript-head { display: none; }
+  .mobile-copy-label { display: block; font: 700 .8rem / 1.45 system-ui, sans-serif; color: var(--sub); }
+  .decision-group { flex-wrap: wrap; flex-basis: 100%; }
+  .editor-foot > * { min-width: 0; }
+  .ms-cell { padding-inline: 12px; }
+  .history-drawer { padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom)); }
 
   .ms-pair,
   .manuscript-head {

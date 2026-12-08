@@ -1,0 +1,13 @@
+.product-support { max-width: 72rem; margin: 1rem auto; overflow-wrap: anywhere; }
+.product-support summary { min-block-size: 44px; align-content: center; width: fit-content; cursor: pointer; color: var(--accent); }
+.product-support form { max-width: 44rem; display: grid; gap: .75rem; }
+.product-support label { display: grid; gap: .25rem; }
+.product-support textarea, .product-support input { font: inherit; max-width: 100%; }
+.product-support textarea { min-height: 44px; width: 100%; }
+.product-support input[type="file"] { min-height: 44px; }
+.product-support .support-consent { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+.product-support button, .product-support li a { min-height: 44px; min-width: 44px; width: fit-content; }
+.product-support li { margin-block: .75rem; }
+.product-support li a { display: flex; align-items: center; }
+.product-support canvas { display: block; max-width: 100%; height: auto; margin-block: .5rem; touch-action: none; }
+.product-support :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }

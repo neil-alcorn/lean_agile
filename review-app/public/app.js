@@ -316,7 +316,16 @@ function renderChapterList() {
         return;
       }
       renderChapterList();
-      window.scrollTo({ top: 0 });
+      const selected = els.chapterList.querySelector(".active");
+      if (window.matchMedia("(max-width: 1000px)").matches) {
+        const title = document.getElementById("chapterTitle");
+        title.tabIndex = -1;
+        title.scrollIntoView({ block: "start" });
+        title.focus({ preventScroll: true });
+      } else {
+        selected?.focus({ preventScroll: true });
+        window.scrollTo({ top: 0 });
+      }
     });
     els.chapterList.appendChild(button);
   });
@@ -447,6 +456,10 @@ function renderManuscript() {
 
     const pair = document.createElement("div");
     pair.className = `ms-pair${block.changed ? "" : " single"}`;
+    pair.tabIndex = 0;
+    pair.id = `pair-${block.id}`;
+    pair.setAttribute("role", "button");
+    pair.setAttribute("aria-expanded", String(isOpen));
     pair.title = isOpen
       ? "Click to close the editor"
       : block.changed
@@ -462,27 +475,40 @@ function renderManuscript() {
 
     pair.innerHTML = block.changed
       ? `
-        <div class="ms-cell">${decorateCellHtml(leftHtml, block.currentText || "")}</div>
-        <div class="ms-cell">${decorateCellHtml(rightHtml, block.proposedText || "")}</div>
+        <div class="ms-cell"><span class="mobile-copy-label">Book Copy</span>${decorateCellHtml(leftHtml, block.currentText || "")}</div>
+        <div class="ms-cell"><span class="mobile-copy-label">Edit Copy</span>${decorateCellHtml(rightHtml, block.proposedText || "")}</div>
         ${tag}
       `
       : `
         <div class="ms-cell ms-cell-single">${decorateCellHtml(rightHtml, block.proposedText || "")}</div>
         ${tag}
       `;
-    pair.addEventListener("click", () => {
+    function toggleEditor() {
       state.openBlockId = isOpen ? "" : block.id;
       renderManuscript();
       if (!isOpen) {
         const opened = document.getElementById(`editor-${block.id}`);
-        opened?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        opened?.scrollIntoView({ block: "nearest" });
         opened?.querySelector("textarea")?.focus();
+      } else {
+        document.getElementById(pair.id)?.focus();
+      }
+    }
+    pair.addEventListener("click", toggleEditor);
+    pair.addEventListener("keydown", event => {
+      if (event.target === pair && ["Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        toggleEditor();
       }
     });
     row.appendChild(pair);
 
     if (isOpen) {
-      row.appendChild(buildEditor(block, sessionBlock || getSessionBlock(block.id)));
+      const editor = buildEditor(block, sessionBlock || getSessionBlock(block.id));
+      editor.addEventListener("keydown", event => {
+        if (event.key === "Escape") toggleEditor();
+      });
+      row.appendChild(editor);
     }
 
     els.manuscriptBody.appendChild(row);

@@ -2,12 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
   <title>Feedback inbox | Sane</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="product-support.css">
   <script src="inbox.js" defer></script>
+  <script src="product-support.js" defer></script>
 </head>
 <body>
   <header class="masthead"><span class="wordmark">Sane</span><a href="/">Reader preview</a></header>
@@ -26,5 +28,13 @@
     <button type="button" id="inbox-older" hidden>Load older feedback</button>
     <noscript><p>Turn on JavaScript to review reader feedback.</p></noscript>
   </main>
+  <footer>
+    <details class="product-support" data-product-support="inbox">
+      <summary>Inbox help and issue reporting</summary>
+      <p>Private reader notes stay in this inbox. Discussion comments are visible to invited readers after approval. Save for book review marks a reference without changing the chapter.</p>
+      <p>Static help is available here. The live help assistant is not connected.</p>
+    </details>
+    <p data-product-version>Build information requires JavaScript.</p>
+  </footer>
 </body>
 </html>
