@@ -4,7 +4,9 @@ Run `npm run build` and `npm test` here with Node 22.18 or later. The build only
 
 ## Friends’ pilot configuration
 
-`cloudflare.config.ts` defines a dedicated [Worker with Static Assets](https://developers.cloudflare.com/workers/static-assets/binding/) and no public `workers.dev` or preview URL. Use a dedicated D1 database and rate limit namespace by setting `SANE_READER_D1_ID` and `SANE_READER_LIMIT_NAMESPACE` in the build environment. The checked-in defaults are placeholders for local builds. Apply `migrations/0001_feedback.sql` to only the pilot database. A separate [Cloudflare Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) must cover the pilot hostname and all paths and restrict membership to the approved invitees and author. `runWorkerFirst` keeps the Worker’s access check in front of every asset. Set these runtime values via the local `.dev.vars` file or Worker secrets.
+`cloudflare.config.ts` defines a dedicated [Worker with Static Assets](https://developers.cloudflare.com/workers/static-assets/binding/) and disables `workers.dev` and preview URLs. Set `SANE_READER_D1_ID` and `SANE_READER_LIMIT_NAMESPACE` explicitly for the pilot build. The checked-in defaults are placeholders for local builds. Confirm that the Worker configuration points to the dedicated pilot D1 database. Apply all pending migrations in order to that database and verify that `contributions`, `contacts`, `reports`, and `product_issues` exist before routing the hostname.
+
+Set up a separate [Cloudflare Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) covering the pilot hostname and all paths before routing traffic. Restrict the policy to the approved invitees and author. `runWorkerFirst` keeps the Worker’s access check in front of every asset. Set these runtime values via the local `.dev.vars` file or Worker secrets.
 
 | Setting | Value |
 |---|---|
